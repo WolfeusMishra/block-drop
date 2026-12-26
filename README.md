@@ -1,8 +1,10 @@
 # Block Drop
 
+[Play in your browser](https://wolfeusmishra.github.io/block-drop/) · [Free use and proprietary license](LICENSE)
+
 An endless falling-block puzzle by **Wolfeus LakeHouse**.
 
-Download [index.html](index.html) and open it in a browser to play offline. The file contains the entire game. To play online, serve it from a web server.
+Download [index.html](index.html) and open it in a browser to play offline. The file contains the entire game.
 
 ## Controls
 
