@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101124">
+<meta name="author" content="Wolfeus LakeHouse">
+<title>Block Drop Wide | Wolfeus LakeHouse</title>
+<style>
+* { box-sizing: border-box }
+body {
+  margin: 0;
+  height: 100vh;
+  height: 100dvh;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse, #25234e, #080a1b 78%);
+  color: #f1edff;
+  font: bold 14px monospace;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+}
+main {
+  position: relative;
+  width: min(100vw, 66.666vh, 640px);
+  width: min(100vw, 66.666dvh, 640px);
+  aspect-ratio: 16/9;
+  container-type: inline-size;
+  touch-action: none;
+  box-shadow: 0 0 0 1px #464778, 0 10px 70px #0009;
+}
+canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated }
+button {
+  font: inherit;
+  font-size: 4.6cqw;
+  border: 1px solid #595788;
+  border-radius: 4px;
+  background: #222345;
+  color: #eeeaff;
+  cursor: pointer;
+  touch-action: none;
+}
+button:hover, button:focus-visible { outline: 2px solid white; outline-offset: 2px }
+#pause { position: absolute; right: 5%; top: 3%; width: 12%; height: 7% }
+#controls { position: absolute; left: 4%; bottom: 2%; width: 92%; height: 10%; display: flex; gap: 2% }
+#controls[hidden] { display: none }
+#controls button { flex: 1; font-size: 6cqw }
+#controls button:last-child { color: #121530; background: #ffcf62; font-size: 3.6cqw }
+#menu { position: absolute; top: 64%; width: 100%; text-align: center; font-size: 3.5cqw }
+#play {
+  display: block;
+  width: 58%;
+  padding: 3.4% 0;
+  margin: 0 auto 6%;
+  border: 0;
+  font-size: 5.4cqw;
+  color: #101225;
+  background: #62f6dc;
+  box-shadow: 0 1.2cqw #287994, 0 2cqw #090a1b;
+}
+#hint { font-size: 3.1cqw; color: #b9b2df; margin-top: 2% }
+footer { position: absolute; bottom: 4%; width: 100%; text-align: center; font-size: 3cqw; letter-spacing: .1em; color: #aba6d2 }
+footer a { color: #edf3ff; display: inline-block; padding: .65em .35em; margin: -.65em -.35em; text-underline-offset: .22em; touch-action: manipulation }
+footer a:hover, footer a:focus-visible { color: #ffda61 }
+</style>
+</head>
+<body>
+<main>
+  <canvas width="960" height="540" aria-label="Block Drop. Fill rows to clear them. Arrow keys move and rotate, Space drops the piece."></canvas>
+  <button id="pause" aria-label="Pause" hidden>Ⅱ</button>
+  <div id="controls" hidden>
+    <button data-action="left" aria-label="Move left">←</button>
+    <button data-action="right" aria-label="Move right">→</button>
+    <button data-action="rotate" aria-label="Rotate">↻</button>
+    <button data-action="down" aria-label="Move down">↓</button>
+    <button data-action="drop">DROP</button>
+  </div>
+  <section id="menu">
+    <button id="play">▶ PLAY</button>
+    <div>← → MOVE · ↑ ROTATE · ↓ LOWER</div>
+    <div id="hint">SPACE TO DROP · P TO PAUSE</div>
+  </section>
+  <footer><a href="https://wolfeusmishra.github.io/apps/#games">← ALL GAMES</a> · WOLFEUS LAKEHOUSE</footer>
+</main>
+<script type="module">
+const canvas = document.querySelector('canvas')
+const ctx = canvas.getContext('2d')
+const menu = document.querySelector('#menu')
+const controls = document.querySelector('#controls')
+const pauseButton = document.querySelector('#pause')
+const playButton = document.querySelector('#play')
+const footer = document.querySelector('footer')
+const cols = 24, rows = 18, unit = 24, left = 80, boardY = 28
+const white = '#fff9ed', mint = '#62f6dc', gold = '#ffcf62', pink = '#ff6098', dim = '#aaa6d9'
+const shapes = [
+  [mint,['##','#.']],
+  [gold,['###']],
+  [pink,['##','##']],
+  ['#6daaff',['##.','.##']],
+  ['#b582ff',['.#.','###']],
+  ['#ff885b',['#..','###']],
+  ['#9ce466',['#.#','###']],
+  ['#50d7fe',['.#.','###','.#.']]
+]
+const scoreKey = 'block-drop.best'
+let best = 0
+try { best = Number(localStorage.getItem(scoreKey)) || 0 } catch {}
+let mode = 'title', board, piece, next, bag, score, lines, level, fall, grounded, clock = 0
+const held = new Map()
+const emptyRow = ()=>Array(cols).fill(null)
+function drawPiece() {
+  if (!bag.length) bag = shapes.slice()
+  const [color,pattern] = bag.splice(Math.floor(Math.random()*bag.length),1)[0]
+  const cells = []
+  pattern.forEach((row,y)=>{
+    for (let x=0;x<row.length;x++) if (row[x]==='#') cells.push([x,y])
+  })
+  return {color,cells,x:Math.floor((cols-pattern[0].length)/2),y:0}
+}
+function fits(x,y,cells=piece.cells) {
+  return cells.every(([dx,dy])=>{
+    const col = x+dx, row = y+dy
+    return col>=0 && col<cols && row>=0 && row<rows && !board[row][col]
+  })
+}
+function spawn() {
+  piece = next
+  next = drawPiece()
+  grounded = fall = 0
+  if (!fits(piece.x,piece.y)) setMode('over')
+}
+function setMode(nextMode) {
+  mode = nextMode
+  held.clear()
+  menu.hidden = footer.hidden = mode==='play'
+  controls.hidden = pauseButton.hidden = mode!=='play'
+  playButton.textContent = mode==='paused' ? '▶ RESUME' : mode==='over' ? '▶ RETRY' : '▶ PLAY'
+}
+function play() {
+  if (mode==='play') return
+  if (mode!=='paused') {
+    board = Array.from({length:rows},emptyRow)
+    bag = []
+    score = lines = 0
+    level = 1
+    next = drawPiece()
+    spawn()
+  }
+  setMode('play')
+}
+function pause() {
+  if (mode==='play') setMode('paused')
+}
+playButton.onclick = play
+pauseButton.onclick = pause
+window.addEventListener('blur',pause)
+document.addEventListener('visibilitychange',()=>{ if (document.hidden) pause() })
+function move(dx,dy) {
+  if (!fits(piece.x+dx,piece.y+dy)) return false
+  piece.x += dx
+  piece.y += dy
+  if (dy) fall = 0
+  return true
+}
+function rotate() {
+  const height = Math.max(...piece.cells.map(([,y])=>y))+1
+  const cells = piece.cells.map(([x,y])=>[height-1-y,x])
+  for (const [dx,dy] of [[0,0],[-1,0],[1,0],[-2,0],[2,0],[0,-1],[0,-2]]) {
+    if (!fits(piece.x+dx,piece.y+dy,cells)) continue
+    piece.x += dx
+    piece.y += dy
+    piece.cells = cells
+    return
+  }
+}
+function landing() {
+  let y = piece.y
+  while (fits(piece.x,y+1)) y++
+  return y
+}
+function lock() {
+  for (const [x,y] of piece.cells) board[piece.y+y][piece.x+x] = piece.color
+  board = board.filter(row=>row.some(cell=>!cell))
+  const cleared = rows-board.length
+  while (board.length<rows) board.unshift(emptyRow())
+  score += 10+100*cleared*cleared*level
+  lines += cleared
+  level = 1+Math.floor(lines/8)
+  if (score>best) {
+    best = score
+    try { localStorage.setItem(scoreKey,String(best)) } catch {}
+  }
+  spawn()
+}
+function act(action) {
+  if (mode!=='play') return
+  if (action==='left') move(-1,0)
+  if (action==='right') move(1,0)
+  if (action==='down') move(0,1)
+  if (action==='rotate') rotate()
+  if (action==='drop') {
+    piece.y = landing()
+    lock()
+  }
+}
+function press(id,action) {
+  if (mode!=='play') return
+  act(action)
+  if (['left','right','down'].includes(action)) held.set(id,{action,delay:.16})
+}
+const input = {ArrowLeft:'left',ArrowRight:'right',ArrowDown:'down',ArrowUp:'rotate',Space:'drop'}
+window.addEventListener('keydown',event=>{
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  // Let the browser activate the focused control instead of the game shortcut.
+  if ((event.key === 'Enter' || event.key === ' ') && event.target.matches?.('button, a')) {
+    if (event.repeat) event.preventDefault()
+    return
+  }
+  const code = event.code
+  if (!Object.hasOwn(input,code) && !['KeyP','Escape','Enter'].includes(code)) return
+  event.preventDefault()
+  if (event.repeat) return
+  if (code==='KeyP' || code==='Escape') {
+    if (mode==='paused') play()
+    else pause()
+  } else if (mode!=='play' && (code==='Enter' || code==='Space')) play()
+  else if (input[code]) press(code,input[code])
+})
+window.addEventListener('keyup',event=>held.delete(event.code))
+for (const button of controls.querySelectorAll('button')) {
+  button.onpointerdown = event=>{
+    event.preventDefault()
+    button.setPointerCapture(event.pointerId)
+    press(event.pointerId,button.dataset.action)
+  }
+  button.onlostpointercapture = event=>held.delete(event.pointerId)
+  button.onclick = event=>{ if (event.detail===0) act(button.dataset.action) }
+}
+function update(dt) {
+  for (const entry of held.values()) {
+    entry.delay -= dt
+    if (entry.delay<=0) {
+      act(entry.action)
+      entry.delay = entry.action==='down' ? .05 : .075
+    }
+  }
+  fall += dt
+  if (fall>=Math.max(.095,.78*Math.pow(.84,level-1))) {
+    move(0,1)
+    fall = 0
+  }
+  if (fits(piece.x,piece.y+1)) grounded = 0
+  else {
+    grounded += dt
+    if (grounded>=.45) lock()
+  }
+}
+function rect(x,y,w,h,color) {
+  ctx.fillStyle = color
+  ctx.fillRect(Math.round(x),Math.round(y),w,h)
+}
+function text(value,x,y,size,color=white) {
+  ctx.fillStyle = color
+  ctx.textAlign = 'center'
+  ctx.font = 'bold '+size+'px monospace'
+  ctx.fillText(value,x,y)
+}
+function tile(x,y,size,color) {
+  rect(x+1,y+1,size-2,size-2,color)
+  rect(x+1,y+1,size-2,3,'#ffffff80')
+  rect(x+1,y+4,3,size-7,'#ffffff30')
+  rect(x+1,y+size-5,size-2,4,'#170e4a44')
+  rect(x+size-4,y+4,3,size-9,'#170e4a33')
+}
+const letters = {
+  B:[30,17,17,30,17,17,30], L:[16,16,16,16,16,16,31], O:[14,17,17,17,17,17,14],
+  C:[15,16,16,16,16,16,15], K:[17,18,20,24,20,18,17], D:[30,17,17,17,17,17,30],
+  R:[30,17,17,30,20,18,17], P:[30,17,17,30,16,16,16]
+}
+function logo(word,y,color) {
+  const x = (960-(word.length*6-1)*9)/2
+  for (let i=0;i<word.length;i++) {
+    for (let row=0;row<7;row++) {
+      for (let col=0;col<5;col++) {
+        if (letters[word[i]][row] & (16>>col)) {
+          const px = x+(i*6+col)*9
+          rect(px,y+row*9+5,9,9,'#543687')
+          rect(px,y+row*9,9,9,row<2 ? white : color)
+        }
+      }
+    }
+  }
+}
+function title() {
+  text('BEST   '+String(best).padStart(6,'0'),480,33,13,dim)
+  logo('BLOCK',56,mint)
+  logo('DROP',134,gold)
+  const design = ['....a....','...aaa...','....a....','bb.....cc','b..ddd..c','bb..d..cc']
+  const colors = {a:pink,b:'#6daaff',c:'#b582ff',d:gold}
+  design.forEach((row,y)=>{
+    for (let x=0;x<row.length;x++) {
+      const color = colors[row[x]]
+      if (color) tile(372+x*24,213+y*20+(row[x]==='a' ? 3*Math.sin(clock*3) : 0),20,color)
+    }
+  })
+}
+function game() {
+  rect(left-2,boardY-2,580,436,'#575485')
+  for (let y=0;y<rows;y++) {
+    for (let x=0;x<cols;x++) {
+      const px = left+x*unit, py = boardY+y*unit
+      rect(px,py,unit,unit,(x+y)%2 ? '#141630' : '#171936')
+      if (board[y][x]) tile(px,py,unit,board[y][x])
+    }
+  }
+  const ghost = landing()
+  for (const [x,y] of piece.cells) {
+    const px = left+(piece.x+x)*unit, py = boardY+(ghost+y)*unit
+    rect(px+2,py+2,20,20,piece.color)
+    rect(px+4,py+4,16,16,'#181a39')
+  }
+  for (const [x,y] of piece.cells) tile(left+(piece.x+x)*unit,boardY+(piece.y+y)*unit,unit,piece.color)
+  text('NEXT',780,100,13,dim)
+  const w = 1+Math.max(...next.cells.map(c=>c[0]))
+  const h = 1+Math.max(...next.cells.map(c=>c[1]))
+  for (const [x,y] of next.cells) tile(780-w*9+x*18,152-h*9+y*18,18,next.color)
+  const stats = [['SCORE',score,mint],['BEST',best,white],['LINES',lines,white],['LEVEL',level,gold]]
+  stats.forEach(([label,value,color],i)=>{
+    text(label,780,224+i*62,12,dim)
+    text(value,780,248+i*62,19,color)
+  })
+}
+function render() {
+  rect(0,0,960,540,'#101124')
+  if (mode==='title') title()
+  else if (mode==='play') game()
+  else {
+    text(mode==='over' ? 'GAME OVER' : 'PAUSED',480,142,32,mode==='over' ? pink : mint)
+    text('SCORE   '+score,480,210,20)
+    text('BEST    '+best,480,245,20,gold)
+    text('LINES '+lines+'  ·  LEVEL '+level,480,291,14,dim)
+  }
+}
+let previous = performance.now()
+function frame(now) {
+  let dt = Math.max(0,Math.min(.1,(now-previous)/1000))
+  previous = now
+  if (mode==='title') clock += dt
+  while (dt>0 && mode==='play') {
+    const step = Math.min(dt,1/120)
+    update(step)
+    dt -= step
+  }
+  render()
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
+</script>
+</body>
+</html>
